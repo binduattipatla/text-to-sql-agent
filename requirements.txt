@@ -1,0 +1,8 @@
+google-adk>=0.1.0
+google-genai>=0.5.0
+sqlalchemy>=2.0
+sqlglot>=25.0
+pydantic>=2.0
+streamlit>=1.30
+python-dotenv>=1.0
+pytest>=8.0
