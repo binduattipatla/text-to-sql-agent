@@ -1,8 +1,8 @@
-"""Local smoke test for the Phase 2 schema-analysis agent.
+"""Live smoke test for the Text-to-SQL agent.
 
-Sends one question through the real agent (a live Gemini call) and prints
-the structured schema-analysis response. Requires GOOGLE_API_KEY to be set,
-since this exercises the actual LLM rather than a mock.
+Sends one question through the real agent (a live Gemini call), then prints
+the structured answer, the agent's tool calls, and the result rows.
+Requires GOOGLE_API_KEY to be set.
 
 Usage:
     python scripts/smoke_test_agent.py "Which customers placed the most orders?"
@@ -10,7 +10,6 @@ Usage:
 
 from __future__ import annotations
 
-import asyncio
 import os
 import sys
 from pathlib import Path
@@ -19,50 +18,40 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
-from dotenv import load_dotenv
+from dotenv import load_dotenv  # noqa: E402
 
 load_dotenv(ROOT_DIR / ".env")
 
 DEFAULT_QUESTION = "Which customers placed the most orders?"
 
 
-async def main() -> None:
+def main() -> None:
     if not os.environ.get("GOOGLE_API_KEY"):
-        print(
-            "GOOGLE_API_KEY is not set. Add it to .env before running a live "
-            "agent smoke test.",
-            file=sys.stderr,
-        )
+        print("GOOGLE_API_KEY is not set. Add it to .env first.", file=sys.stderr)
         sys.exit(1)
 
-    from google.adk.runners import Runner
-    from google.adk.sessions import InMemorySessionService
-    from google.genai import types
-
     from src.agent.agent import root_agent
+    from src.services.agent_service import TextToSQLService, load_result_table
 
     question = sys.argv[1] if len(sys.argv) > 1 else DEFAULT_QUESTION
+    service = TextToSQLService(agent=root_agent, user_id="local-smoke-test")
+    try:
+        turn = service.ask(question, service.create_session())
+    finally:
+        service.close()
 
-    session_service = InMemorySessionService()
-    runner = Runner(
-        agent=root_agent,
-        app_name="text_to_sql_agent",
-        session_service=session_service,
-    )
-    session = await session_service.create_session(
-        app_name="text_to_sql_agent", user_id="local-smoke-test"
-    )
+    print(f"[question] {question}\n")
+    for trace in turn.tool_calls:
+        print(f"[tool] {trace.tool_name} -> {trace.status} {trace.errors or ''}")
+    print("\n[answer]")
+    print(turn.answer.model_dump_json(indent=2))
 
-    print(f"[user]: {question}")
-    content = types.Content(role="user", parts=[types.Part(text=question)])
-    async for event in runner.run_async(
-        user_id=session.user_id, session_id=session.id, new_message=content
-    ):
-        if event.content and event.content.parts:
-            text = "".join(part.text or "" for part in event.content.parts)
-            if text:
-                print(f"[{event.author}]: {text}")
+    query_result = load_result_table(turn.answer)
+    if query_result:
+        print(f"\n[rows] {query_result.columns}")
+        for row in query_result.rows[:10]:
+            print(f"  {row}")
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    main()
